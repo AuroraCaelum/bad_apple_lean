@@ -8,7 +8,7 @@
 
 この Lean 4 リポジトリは、**『Bad Apple!!』の 128×96 白黒フレーム全 6,572 枚の一つひとつが、`Video.lean` でそのフレームの `play` の下に書かれたノノグラムの唯一の解であること**を証明します。
 
-- **動画:** https://youtu.be/nueJWf-j4aA
+- **動画:** https://youtu.be/XR17JCim390
 - **ビルド済み証明（`.olean`）:** Hugging Face [AuroraCaelum/bad-apple-lean-proofs](https://huggingface.co/datasets/AuroraCaelum/bad-apple-lean-proofs)
 - **クリップ:** 128×96、30 fps、全 6,572 フレーム（約 219 秒）、1 フレームにつき 1 つの一意性定理。
 - **実測ビルド時間:** Apple M1（メモリ 16 GB、4 チャンク同時実行）で約 17 時間 20 分（チャンク合計 69 時間、`.olean` 合計 161 GB）。
