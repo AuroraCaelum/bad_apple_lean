@@ -8,7 +8,7 @@
 
 이 Lean 4 저장소는 **Bad Apple!! 영상의 128×96 흑백 프레임 6,572장 하나하나가 `Video.lean`에서 그 프레임의 `play` 아래 적힌 노노그램의 유일한 정답임**을 증명합니다.
 
-- **영상:** https://youtu.be/nueJWf-j4aA
+- **영상:** https://youtu.be/XR17JCim390
 - **빌드된 `.olean` 증명:** Hugging Face [AuroraCaelum/bad-apple-lean-proofs](https://huggingface.co/datasets/AuroraCaelum/bad-apple-lean-proofs)
 - **클립:** 128×96, 30 fps, 6,572프레임(약 219초), 프레임당 하나의 유일성 정리.
 - **실제 빌드 시간:** Apple M1(메모리 16 GB, 4청크 동시 실행) 기준 약 17시간 20분 (청크 합계 69시간, `.olean` 161 GB).
