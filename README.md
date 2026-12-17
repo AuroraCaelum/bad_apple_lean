@@ -8,7 +8,7 @@
 
 This Lean 4 repository proves that **every single one of the 6,572 black-and-white 128×96 frames of _Bad Apple!!_ is the unique solution of the nonogram written under its `play` in `Video.lean`.**
 
-- **Video:** https://youtu.be/nueJWf-j4aA
+- **Video:** https://youtu.be/XR17JCim390
 - **Prebuilt proofs:** [AuroraCaelum/bad-apple-lean-proofs](https://huggingface.co/datasets/AuroraCaelum/bad-apple-lean-proofs) on Hugging Face
 - **Clip:** 128×96, 30 fps, 6,572 frames (~219 s), one uniqueness theorem per frame.
 - **Measured full build:** about 17 h 20 min on an Apple M1 (16 GB RAM, 4 chunks in parallel; 69 h of chunk time, 161 GB of `.olean` files).
