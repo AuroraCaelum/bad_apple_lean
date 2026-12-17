@@ -1,0 +1,511 @@
+# bad_apple_lean: Bad Apple!! but it's a proof
+
+**English** | [한국어](README.ko.md) | [日本語](README.ja.md)
+
+<p align="center">
+  <a href="https://youtu.be/nueJWf-j4aA"><img src="assets/preview.gif" alt="Bad Apple!! played as Lean proofs in VS Code" width="100%"></a>
+</p>
+
+This Lean 4 repository proves that **every single one of the 6,572 black-and-white 128×96 frames of _Bad Apple!!_ is the unique solution of the nonogram written under its `play` in `Video.lean`.**
+
+- **Video:** https://youtu.be/nueJWf-j4aA
+- **Prebuilt proofs:** [AuroraCaelum/bad-apple-lean-proofs](https://huggingface.co/datasets/AuroraCaelum/bad-apple-lean-proofs) on Hugging Face
+- **Clip:** 128×96, 30 fps, 6,572 frames (~219 s), one uniqueness theorem per frame.
+- **Measured full build:** about 17 h 20 min on an Apple M1 (16 GB RAM, 4 chunks in parallel; 69 h of chunk time, 161 GB of `.olean` files).
+- **Fixed cells (`givens`):** 1,864 of the 6,572 frames (~28%) cannot be pinned down by row/column clues alone and include a minimal set of fixed cells, shown explicitly on screen.
+
+```lean
+theorem bad_apple : Plays c0000 := by
+  …
+  play  -- 1890
+    rows [[], [1], [7], [16], [19], [20], [1, 22, 1], …]
+    cols [[], [], [], [], [], [], [], [], [], [], [5], [6], [15], …]
+    givens [(3797, true), (4051, false), (3556, false), …]   -- only on frames whose clues alone allow several solutions
+  play  -- 1891
+    …
+```
+
+`play` builds a puzzle from the written clues, proves that **"the current screen is the unique solution of this puzzle"**, and moves on to the next frame.
+When the cursor sits right before a `play` in VS Code, the infoview draws that frame's nonogram board (clues and picture) as SVG.
+The bundled player extension steps the cursor one frame at a time and shows that frame's real numbers (block count, LRAT steps, …) like inlay hints at the end of the `FitsFrom` lines of the spec file (`Nonogram.lean`).
+
+- That a solution exists and the clue counts match is proved with `decide +kernel`; the kernel computes it directly.
+- That there is no other solution is proved with `bv_decide`: a SAT solver (CaDiCaL) produces an LRAT proof, which Lean checks.
+- The per-frame uniqueness proofs live in the `Proofs/` chunk modules, which `lake build` proves in advance on several cores.
+  `play` checks that the clues on screen are exactly the clues of the proved theorem and then uses that theorem.
+  This is why the 6,572-frame `Video.lean` opens in the editor within a few minutes (see section 7).
+
+See [FAQ](#faq), [Trusted base](#trusted-base), and [Verify it yourself](#verify-it-yourself) below.
+How the clip was made, and how to make one from another video or at another resolution, is in [7. Building a clip from a video](#7-building-a-clip-from-a-video).
+Storage and compute estimates for other resolutions are in [8. Resolution estimates](#8-resolution-estimates).
+
+---
+
+## FAQ
+
+### What exactly does Lean prove?
+
+In one sentence: **every single one of the 6,572 black-and-white 128×96 frames of _Bad Apple!!_ is the unique solution of the nonogram written under its `play` in `Video.lean`.**
+
+**Per frame (`Pictured p f`):** a nonogram clue lists the lengths of consecutive runs of white cells in each row or column (for example, `[1, 11]` means a run of 1 white cell followed by a run of 11). For each frame, Lean proves three things:
+
+- **Counts:** there are 96 row clues and 128 column clues.
+- **Solution:** the frame satisfies all clues (and any fixed cells). This follows by construction and is computed directly by the Lean kernel.
+- **Uniqueness:** no other 128×96 picture satisfies the same clues. This is the hard, time-consuming part: a SAT solver searches for a different picture with the same clues, concludes none exists, and outputs an LRAT certificate that Lean checks with a verified checker.
+
+**Whole theorem (`bad_apple : Plays c0000`):** `Plays fs` steps through the remaining frames `fs` one at a time, and each `Plays.step` requires a `Pictured p f` proof for that frame. Proving `bad_apple` therefore proves all three properties for all 6,572 frames. Because each `play` advances the goal to the next frame, stepping through the proof plays the video in the infoview.
+
+**In plain words:** if you hand out every frame of the video as a nonogram puzzle, each puzzle has exactly one solution, so anyone who solves them recovers the exact original video.
+
+**Caveats:**
+
+- **Fixed cells (`givens`):** about 28% of frames (1,864 / 6,572 at 128×96) allow multiple solutions from row/column clues alone. For those frames, the claim is that the clues _together with those fixed cells_ determine a unique picture. Since enough fixed cells could pin down any image trivially, `nonogram.py` minimizes them and `Video.lean` displays the `givens` line right on screen.
+- **What is not proved:** we do **not** prove that the frame constants were faithfully extracted from the original video. The frames enter as constants generated by `tools/extract_frames.py`, and the theorem is about those constants.
+- **What you have to trust:** the Lean kernel plus one `bv_decide` axiom per frame (see [Trusted base](#trusted-base)).
+
+### How does the proof work?
+
+Each frame's `Pictured p f` has four parts: the kernel computes the first three directly, and a SAT solver proves uniqueness. The `unique_frame` tactic in `Proofs/Pxxx.lean` runs this procedure per frame:
+
+1. **Clues as bitwise operations:** each line is a `BitVec w` with white cells as `1`. `FitsFrom` is recursive and requires:
+   - a block start position `s` where the length-`l` block (`blk`) is all white (`r &&& blk = blk`),
+   - the remaining blocks fit in the rest of the line (`r ^^^ blk`), separated by at least one cell,
+   - no white cells remain once all blocks are placed (`r = 0`).
+     Because everything uses only AND, XOR, shifts, and comparisons, it translates directly into a SAT problem.
+2. **Counts and solution in the kernel:** `decide +kernel` checks that there are 96 row clues, 128 column clues, and that the frame satisfies all clues and fixed cells. Instead of trying all 256 possible block positions, the `Decidable` instance tries the lowest remaining white cell first, so this step finishes quickly.
+3. **Uniqueness via SAT:** the goal is `∀ g, Solves p g → g = f`.
+   - **Replacing `∃` with `∀`:** `Solves` expresses block start positions with `∃`. Eliminating those existentials per frame would bloat the proof term, so we use an `∃`-free continuation form `UniqueK` ("every way of fitting the lines ends with `g = f`"). `UniqueK.sound` converts it back to the original goal and is proved once, independent of any frame.
+   - **Unfolding:** `dsimp` unfolds the frame constant and definitions into a pure bit-vector proposition: for any 12,288-bit image `g` and 8-bit block start positions, if all constraints hold then `g = f`.
+   - **`bv_decide`:** negating this says "there is a `g ≠ f` matching all clues." `bv_decide` bit-blasts the negation to CNF and invokes CaDiCaL, which returns UNSAT with an LRAT certificate. Both the CNF translation and the LRAT checker are proved correct in Lean, so CaDiCaL itself does not need to be trusted. Because running the checker inside the kernel would be too slow, it runs as compiled code, leaving one `_native.bv_decide.ax_*` axiom per frame with the certificate stored as a string (which is why the proof `.olean` files are large).
+4. **Pre-filtering in Python:** `tools/nonogram.py` solves the same SAT instance beforehand with PySAT and adds minimal fixed cells to ambiguous frames, so Lean's `bv_decide` only ever receives UNSAT instances.
+5. **Chaining frames together:** `play` in `Video.lean` does not re-prove frames and does not elaborate the clues as Lean terms. It reads the clues directly, builds `Puzzle.mk …`, checks that it matches the pre-proved `uniq_NNNN`, and reuses that theorem's expression in `Plays.step` (~12 ms per `play`, keeping memory low across 6,572 frames). Without a precomputed theorem (as in `GivensTest.lean`), it proves uniqueness on the spot using `unique_frame`. Because `Unique.lean` is separate from `Play.lean` and `Widget.lean`, changing how the video is displayed never redoes proofs that took hours.
+
+### Is this brute force?
+
+No. Enumerating candidate 128×96 images one by one would mean checking 2<sup>12,288</sup> (about 10<sup>3,699</sup>) pictures and would never finish.
+
+CaDiCaL does search, but using CDCL (Conflict-Driven Clause Learning): whenever it assumes a bit, it deduces forced bits in a chain (**unit propagation**, much like human line-solving deduction in nonograms). When it hits a contradiction, it records the cause as a new **learned clause** so it never explores the same failure again. As a result, the actual work is tiny compared to the search space — even a heavy 128×96 scene takes about 1.46 million LRAT steps.
+
+The LRAT certificate is the ordered list of those learned clauses together with the earlier clause IDs each step used. Lean does not search again; it only verifies that each clause follows from the cited earlier ones by unit propagation alone and ends at the empty clause (contradiction).
+
+At the same time, this is not a human-readable logical proof ("this cell must be white because…"), but hundreds of thousands to millions of machine-discovered clauses: machine search that leaves behind a machine-checkable certificate.
+
+---
+
+## Trusted base
+
+To trust the theorem `bad_apple : Plays c0000`, you must trust:
+
+- **The Lean kernel** and standard axioms (`propext`, `Classical.choice`, `Quot.sound`). Solution existence and clue counts are computed directly by the kernel via `decide +kernel`, which adds no axioms.
+- **One `bv_decide` axiom per frame** (`uniq_NNNN._native.bv_decide.ax_*`), listed by `#print axioms bad_apple`. Each axiom represents the result of running `bv_decide`'s LRAT certificate checker (whose soundness is proved inside Lean) as compiled native code rather than inside the kernel. The bit-blasting to CNF is also proved correct in Lean, so you do not need to trust the SAT solver (CaDiCaL).
+- **Frame extraction (not proved):** the proof does **not** verify that the pixel constants in `Frames/` accurately match the original _Bad Apple!!_ video. Frames are extracted by `tools/extract_frames.py` and compiled in as constants; Lean proves uniqueness for those constants.
+
+---
+
+## Verify it yourself
+
+Depending on how much you want to check from scratch, there are three levels of verification:
+
+1. **Level 1 — Open `Video.lean` with prebuilt `.olean` files:** obtain the built `.olean` files from [AuroraCaelum/bad-apple-lean-proofs](https://huggingface.co/datasets/AuroraCaelum/bad-apple-lean-proofs) and open `Video.lean` in VS Code. At this level you trust the `.olean` files as-is.
+2. **Level 2 — Re-check every declaration in the kernel with `leanchecker`:** run `lake env leanchecker`. Since Lean v4.28.0, `leanchecker` ships with every Lean toolchain ([lean4checker](https://reservoir.lean-lang.org/@leanprover/lean4checker)). Measured on two real 128×96 frames, this took 11–17 s per frame, so checking all 6,572 frames takes about 20–30 core-hours. Note that `leanchecker` accepts `bv_decide`'s compiled-code LRAT checks as axioms and does not re-run the LRAT checker.
+3. **Level 3 — Delete any `Proofs` chunk(s) and rebuild:** delete one or more built chunk `.olean` files under `.lake/build/lib/lean/BadApple/Proofs/` and run `lake build`. This re-runs SAT solving and the LRAT certificate check from scratch for those chunks.
+
+---
+
+## Layout
+
+```
+bad_apple_lean/
+├─ BadApple/
+│  ├─ Nonogram.lean      resolution-independent nonogram spec (FitsFrom, FitsFromK) ← shown bottom left
+│  ├─ Geometry.lean      resolution-dependent spec (Frame, rowOf, colOf, Solves, Pictured, UniqueK) (generated)
+│  ├─ Unique.lean        single-frame uniqueness tactic unique_frame
+│  ├─ Widget.lean        infoview nonogram board widget (drawing code in widget/nonogram.js)
+│  ├─ Play.lean          the Plays proposition, the play tactic, (optional) character picture delaborator
+│  ├─ Frames/Fxxx.lean   frame constants fNNNN (generated, 25 per module)
+│  ├─ Clip.lean          remaining-frame lists cNNNN (generated)
+│  ├─ Proofs/Pxxx.lean   per-frame uniqueness theorems uniq_NNNN (generated, 25 per module) ← the slow part
+│  ├─ Proofs.lean        imports all Proofs chunks (generated)
+│  ├─ Video.lean         the theorem bad_apple and its play proof (generated) ← shown top left
+│  └─ GivensTest.lean    test: play proves a picture that needs fixed cells on the spot
+├─ tools/                frame extraction, SAT pre-check, Lean generation, stats collection, C file shrinking
+├─ requirements.txt      Python packages for tools/ (pip install -r requirements.txt)
+├─ vscode-player/
+│  ├─ badapple-player-0.2.2.vsix   player extension package
+│  └─ (extension sources and tests)
+├─ .vscode/settings.json  workspace settings for recording (applied when the folder is opened)
+├─ assets/preview.gif    5-second preview clip at the top of the READMEs (from the recorded video)
+├─ sample/               mock images for judging the screen layout (not real VS Code screenshots)
+├─ frames.json, puzzles.json   frames and puzzles of the clip (128×96, 30 fps, 6,572 frames)
+├─ badapple-stats.json   per-frame numbers shown at the end of the FitsFrom lines (made by tools/collect_stats.py)
+├─ lakefile.toml, lean-toolchain (Lean v4.36.0)
+└─ README.md, README.ko.md, README.ja.md
+```
+
+---
+
+## 1. Requirements
+
+| What                                                    | Used for                                                                                                                 | Notes                                                                                           |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| [elan](https://github.com/leanprover/elan)              | installing and managing Lean                                                                                             | The first build downloads v4.36.0 as pinned in `lean-toolchain`.                                |
+| VS Code + the **Lean 4** extension (`leanprover.lean4`) | code and infoview                                                                                                        | Search for "Lean 4" in the extension marketplace.                                               |
+| A screen recorder                                       | recording the playback                                                                                                   | OBS Studio, macOS `Cmd+Shift+5`, Windows `Win+G`, …                                             |
+| ffmpeg                                                  | speeding up the recording, extracting frames from a video                                                                |                                                                                                 |
+| Python 3.10 or later                                    | emptying C files during the build (`tools/shrink_c.py`), building a clip from a video, recollecting the FitsFrom numbers | `shrink_c.py` needs no packages; for the rest `pip install -r requirements.txt` (see section 7) |
+
+Installing elan:
+
+```bash
+# macOS / Linux
+curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh
+
+# Windows (PowerShell)
+curl -O --location https://raw.githubusercontent.com/leanprover/elan/master/elan-init.ps1
+powershell -ExecutionPolicy Bypass -f elan-init.ps1
+```
+
+---
+
+## 2. Build
+
+The repository holds the Lean source of every proof, but not the build output, so the first build proves all 6,572 frames.
+That takes a long time: on an Apple M1 with 16 GB of memory it took about 17 h 20 min with 4 chunks proved at once,
+and the build output took 161 GB. Read the notes on memory, disk and sleep in
+[Time, memory and disk](#time-memory-and-disk-12896) before you start.
+
+```bash
+cd bad_apple_lean
+LEAN_NUM_THREADS=4 lake build
+#    macOS, keeping the computer awake:  LEAN_NUM_THREADS=4 caffeinate -i lake build
+#    Windows PowerShell:  $env:LEAN_NUM_THREADS=4; lake build
+
+# In a second terminal, while the build runs: empty the C files of finished chunks every 5 minutes (Ctrl+C to stop).
+# Without this the build output grows to about 260 GB.
+python3 tools/shrink_c.py --watch 300
+```
+
+The first run also downloads Lean v4.36.0. `LEAN_NUM_THREADS` sets how many chunks (25 frames each) are proved at once;
+each chunk needs up to 3.1 GB of memory. If the build stops, running `lake build` again continues with the remaining chunks.
+The build has succeeded when it prints `Build completed successfully`. The output of `#print axioms bad_apple` appears along the way.
+
+---
+
+## 3. Opening in VS Code
+
+1. Open **the `bad_apple_lean` folder itself** in VS Code (`code .` or File > Open Folder).
+   Only then do `.vscode/settings.json` and the Lean project settings apply.
+2. Install the player extension (section 4). Then run **Bad Apple: Arrange screen** from the Command Palette (`Ctrl+Shift+P`):
+   `Video.lean` goes top left, `Nonogram.lean` bottom left (scrolled to the FitsFrom definition), and the infoview right.
+   If the arrangement comes out wrong, drag the tabs into place; VS Code remembers the layout per workspace.
+3. Wait until `Video.lean` has been processed. The proofs were already done by `lake build`, so `play` only checks the clues.
+   For 6,572 frames this took about 2.5 minutes on 2 cores with about 6 GB of memory for the Lean server in a test at 160×120; 128×96 is similar or lighter. It is ready when the orange progress bar in the editor's left margin disappears.
+4. With the cursor **right before** the word `play`, the infoview shows `⊢ Plays c0019` and that frame's nonogram board.
+   Lean shows the goal before a tactic only at the tactic's start position; anywhere after it, it shows the goal after the tactic (the next frame).
+   The player extension always puts the cursor before `play`.
+
+Settings in `.vscode/settings.json`:
+
+| Setting                                            | Value           | Why                                                                         |
+| -------------------------------------------------- | --------------- | --------------------------------------------------------------------------- |
+| `lean4.infoview.debounceTime`                      | `0`             | removes the infoview's wait after the cursor stops (default 50 ms)          |
+| `lean4.infoview.showGoalNames`                     | `false`         | hides `case` names above goals                                              |
+| `[lean4]` `editor.wordWrap`                        | `off`           | clue lines are cut off at the right edge instead of wrapped (see section 6) |
+| `editor.cursorBlinking`                            | `solid`         | the cursor does not blink in the recording                                  |
+| `editor.minimap.enabled`, `breadcrumbs.enabled`, … | `false` / `off` | a cleaner screen for recording                                              |
+| `badApplePlayer.*`                                 |                 | playback speed, final fps, scrolling (sections 4 and 5)                     |
+
+---
+
+## 4. Installing the player extension
+
+Use either of these.
+
+```bash
+code --install-extension vscode-player/badapple-player-0.2.2.vsix
+```
+
+Or open the Extensions view, click the `…` menu at the top right > **Install from VSIX…**, and pick the same file.
+
+| Command (search "Bad Apple" in the Command Palette) | Shortcut                         |
+| --------------------------------------------------- | -------------------------------- |
+| Arrange screen                                      | none                             |
+| Play from start / stop                              | `Ctrl+Alt+B` (macOS `Cmd+Alt+B`) |
+| Play from cursor                                    | none                             |
+| Next frame / previous frame                         | `Ctrl+Alt+]` / `Ctrl+Alt+[`      |
+| Stop                                                | `Esc` during playback            |
+| Clear FitsFrom number hints                         | none                             |
+| Copy ffmpeg command for the recording               | none                             |
+
+Playback order: the theorem line → before each `play` (one per frame) → the end of the final `play` without clues ("No goals") → the `#print axioms` line.
+
+### FitsFrom number hints
+
+During playback, the current frame's real numbers are attached like inlay hints to the end of five lines of the `FitsFrom` definition in `Nonogram.lean`.
+All five hints start at the same column, and the numbers are left-padded to the digit count of the clip-wide maximum, so the text does not jump between frames.
+Frame 1890 looks like this (the time depends on the machine):
+
+```
+def FitsFrom (w : Nat) : List Nat → BitVec 8 → BitVec w → Prop      LRAT 1,560,055 steps ·  75.9 s
+  | [],      _,  r => r = 0                                          12 empty lines
+  | l :: ls, lo, r =>
+    ∃ s : BitVec 8, lo ≤ s ∧ s ≤ BitVec.ofNat 8 (w - l) ∧           740 blocks
+      r &&& blk w l s = blk w l s ∧                                  4,934 white cells
+      FitsFrom w ls (s + BitVec.ofNat 8 (l + 1)) (r ^^^ blk w l s)  longest clue: 10 blocks
+```
+
+| Line                   | Number                                                   | Default format                   |
+| ---------------------- | -------------------------------------------------------- | -------------------------------- |
+| `def FitsFrom …`       | LRAT proof steps (after trimming), uniqueness proof time | `LRAT {lrat} steps · {ms} s`     |
+| `\| [], _, r => r = 0` | lines (rows + columns) with an empty clue                | `{empty} empty lines`            |
+| `∃ s : BitVec 8, …`    | blocks (total over row and column clues)                 | `{blocks} blocks`                |
+| `r &&& blk … = blk …`  | white cells                                              | `{white} white cells`            |
+| `FitsFrom w ls (…)`    | block count of the longest clue (recursion depth)        | `longest clue: {longest} blocks` |
+
+The formats can be changed with `badApplePlayer.hintFormat`. `{givens}` (number of fixed cells) is available too, and an empty string hides a line's hint:
+
+```jsonc
+"badApplePlayer.hintFormat": {
+  "header": "{lrat} LRAT steps in {ms} s",
+  "nil": "",
+  "rec": "depth {longest}"
+}
+```
+
+The numbers file `badapple-stats.json` is created with the command below. The LRAT steps and times come from the per-frame records that
+`lake build` writes to `.lake/badapple-stats/` while proving the Proofs modules. Frames without a record show `–` on the header line.
+
+```bash
+python3 tools/collect_stats.py        # puzzles.json + .lake/badapple-stats/ → badapple-stats.json
+```
+
+| Extension setting (`badApplePlayer.*`) | Default                  | Meaning                                                                                                                                                                                            |
+| -------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `intervalMs`                           | `300`                    | time spent on each frame (ms)                                                                                                                                                                      |
+| `fps`                                  | `15`                     | fps of the final video. Speed-up = `intervalMs × fps / 1000`. `.vscode/settings.json` sets 30, the frame rate of the bundled clip.                                                                 |
+| `leadInMs`                             | `3000`                   | time spent on the first screen (the theorem line); start recording during it                                                                                                                       |
+| `endHoldFrames`                        | `10`                     | how long to stay on the final `play` line (No goals), in final video frames                                                                                                                        |
+| `axiomsHoldFrames`                     | `25`                     | how long to stay on the `#print axioms` line, in final video frames; 0 skips it                                                                                                                    |
+| `scroll`                               | `top`                    | `top`: keep the current `play` line near the top. `center`: keep it centered. `follow`: scroll only when it leaves the screen.                                                                     |
+| `scrollContext`                        | `0`                      | lines to keep above the current `play` line when `scroll` is `top`. With 0 the `play` line is the first visible line, so the previous frame's wrapped clues never push the current ones off screen |
+| `hints`                                | `true`                   | show number hints at the end of the FitsFrom lines                                                                                                                                                 |
+| `hintStyle`                            | `inlay`                  | `inlay`: the theme's inlay hint colors (gray background). `comment`: like a code comment, e.g. `-- 312 blocks`.                                                                                    |
+| `hintAlign`                            | `true`                   | start all five hints at the same column                                                                                                                                                            |
+| `hintFormat`                           | formats above            | hint text per line (`header`, `nil`, `exists`, `white`, `rec`); an empty string hides that line                                                                                                    |
+| `statsFile`                            | `badapple-stats.json`    | numbers file                                                                                                                                                                                       |
+| `specFile`                             | `BadApple/Nonogram.lean` | file that gets the hints; it must be open on screen                                                                                                                                                |
+| `showStatusBar`                        | `true`                   | show progress such as `12/75` in the status bar                                                                                                                                                    |
+| `openInfoview`                         | `true`                   | open the infoview when playback starts                                                                                                                                                             |
+
+---
+
+## 5. Recording
+
+The infoview asks the Lean server for the goal and the widget every time the cursor moves.
+Stepping at 15–30 fps directly can outrun the rendering and drop frames, so the approach is to
+**play slowly (300 ms by default) while recording, then speed the recording up with ffmpeg**.
+
+1. Tidy the screen: hide the sidebar with `Ctrl+B` and arrange the three panes with **Bad Apple: Arrange screen**.
+2. Make sure step 3 of section 3 is done (no progress bars left).
+3. Start recording. In OBS, a "Window Capture" of the VS Code window gives the cleanest result.
+4. Put the cursor in `Video.lean` and press `Ctrl+Alt+B`. Playback starts after 3 seconds on the first screen.
+5. When playback ends, a notification at the bottom right shows the speed-up factor and an ffmpeg command. Stop recording.
+6. Cut off the part before playback started and change the speed in one go:
+
+```bash
+# -ss: the time (seconds) in the recording at which playback started; look it up yourself.
+# 30 fps with 300 ms per frame: 9× faster
+ffmpeg -ss 4.2 -i recording.mov -vf "setpts=PTS/9" -r 30 -an badapple.mp4
+```
+
+If the result skips frames somewhere, raise `intervalMs` to 400–500 and record again.
+Playing all 6,572 frames at 300 ms makes a recording of about 33 minutes.
+
+**Resolution:** with the 128×96 board in the right half of a 1080p screen, one cell is about 6 px, so the clue numbers read as texture rather than text.
+To make them readable when paused, record in 4K (3840×2160 at 200% scaling). The widget is SVG, so it gets as sharp as the resolution allows.
+
+---
+
+## 6. Adjusting the look
+
+- **Wrapping clue lines:** by default lines are not wrapped but cut off at the right edge, so each frame takes 3 lines and a few neighboring frames are visible.
+  To see all clues, set `[lean4]` `editor.wordWrap` to `"on"` in `.vscode/settings.json` and make the top pane taller.
+  At 128×96, however, rows and cols together are 900–3,400 characters per frame (median about 1,700), so with a readable font a single frame already overflows the top pane.
+  Compare the two images in `sample/` (mock screens at 128×96).
+- **Pane sizes:** drag the borders between the top and bottom panes and between left and right. The widget scales with the infoview width, so a wider right side means a bigger board.
+- **Fixed widget size:** the width of the row clue area and the height of the column clue area are fixed to the clip-wide maximum
+  (`badApple.hintRowChars`, `badApple.hintColCount` in `Video.lean`), so the board size never changes between frames. `gen_lean.py` fills them in.
+- **Character picture:** adding `set_option badApple.screen "text"` under `set_option maxHeartbeats 0` in `Video.lean`
+  shows the goal as a ▀▄ character picture instead of the widget (`"both"` shows both). Only suitable up to 64×48.
+- **Changing the widget drawing:** after editing `BadApple/widget/nonogram.js`, bump `nonogramBoardVersion` in `Widget.lean`,
+  because Lake does not track the JS file as a dependency.
+- **Files that trigger re-proving:** editing `Nonogram.lean`, `Geometry.lean` or `Unique.lean` makes every frame be proved again.
+  Editing `Play.lean`, `Widget.lean` or `Video.lean` does not.
+
+---
+
+## 7. Building a clip from a video
+
+The bundled clip was made from a video file with the commands below: **128×96**, 30 fps, full length (about 219 s, 6,572 frames).
+The commands and numbers in this section are for that setting. For other resolutions, replace `--width 128 --height 96` and see section 8.
+**Run the whole pipeline once on a short segment such as `--seconds 2` first.** With the default chunk size, the chunks of that
+trial are identical to the first chunks of the full run, so Lake reuses them.
+
+At 128×96 the build output took 161 GB with `tools/shrink_c.py` running (measured, see [Measured build](#measured-build-apple-m1-12896-all-6572-frames));
+without it, expect about 260 GB. Put the whole `bad_apple_lean` folder on a drive with enough free space, for example an external SSD.
+Use a file system that handles large files (NTFS, APFS, ext4 or exFAT; not FAT32).
+
+```bash
+pip install -r requirements.txt
+
+# 1) Extract frames (black and white, 128×96, 30 fps)
+python3 tools/extract_frames.py badapple.mp4 --width 128 --height 96 --fps 30 --seconds 220 -o frames.json
+
+# 2) Build the nonogram clues and pre-check uniqueness with SAT. Frames with several solutions get fixed cells (givens) automatically.
+#    --jobs is the number of frames processed in parallel (up to the number of CPU cores).
+python3 tools/nonogram.py frames.json puzzles.json --jobs 8
+
+# 3) Generate the Lean files (overwrites Geometry, Frames/, Clip, Proofs/, Video and GivensTest)
+python3 tools/gen_lean.py puzzles.json .
+
+# 4) Prove. LEAN_NUM_THREADS sets how many chunks are proved at once (see memory below).
+LEAN_NUM_THREADS=7 lake build
+#    Windows PowerShell:  $env:LEAN_NUM_THREADS=7; lake build
+
+# 4') In a second terminal, while step 4 runs: empty the C files of finished chunks every 5 minutes (Ctrl+C to stop)
+python3 tools/shrink_c.py --watch 300
+
+# 5) Collect the numbers shown at the end of the FitsFrom lines
+python3 tools/collect_stats.py
+```
+
+On Windows use `python` instead of `python3`. If the new clip has another frame rate, change `badApplePlayer.fps` in `.vscode/settings.json` to match.
+
+### Time, memory and disk (128×96)
+
+| Step                               | Measured on 5 scenes (2 cores)                                                 | All 6,572 frames                                                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| 2) `nonogram.py`                   | a few seconds per frame at most (0.2–6 s at 160×120)                           | well under 3 hours on one core, less than 30 minutes with `--jobs 8` (estimate)                                  |
+| 4) Proofs                          | 92.6 s per frame on average (42–117 s), at most 3.1 GB of memory               | **measured on an Apple M1:** 17 h 20 min with 4 chunks at once (69 h of chunk time, 34.6 s per frame on average) |
+| 4) disk                            | 53–144 MB per frame (light to heavy scene)                                     | **measured:** 161 GB with `shrink_c.py` (24.5 MB per frame on average); about 260 GB without (estimate)          |
+| 4) checking `Video.lean`           | 111 s for 6,572 frames, at most 5.1 GB of memory (test at 160×120)             |                                                                                                                  |
+| opening `Video.lean` in the editor | 143 s for 6,572 frames, Lean server at most 6.1 GB of memory (test at 160×120) |                                                                                                                  |
+
+- **Parallel jobs:** proving one frame takes up to 3.1 GB of memory at 128×96, so on a 32 GB machine `LEAN_NUM_THREADS=7` leaves room for the system.
+  The measured build on a 16 GB M1 proved 4 chunks at once.
+  Close VS Code and other programs during the build. If a process gets killed for lack of memory, lower the value and run again.
+- **Resuming:** Lake remembers finished chunks (25 frames each), so if the build stops, running `lake build` again continues with the remaining chunks.
+  The chunk size can be changed with `gen_lean.py --chunk 25`.
+- **Sleep:** the computer must stay awake for the whole build. On macOS run `caffeinate -i lake build`; on Windows turn off sleep in the power settings.
+- **C files:** Lake writes a `.c` file next to every `.olean`. The proofs never need them, so `shrink_c.py` empties the ones of finished chunks.
+  Never delete them: Lake checks that they exist, and a missing `.c` makes it prove the whole chunk again.
+- **SAT timeout:** `bv_decide` waits up to 3,600 s for the SAT solver on each frame. Change it with `badApple.satTimeout` in `Unique.lean`.
+- The height must be even, and width and height must be at most 200 cells (block positions are `BitVec 8`).
+- Quite a few frames are not determined by their clues alone: at 128×96, 1,864 of the 6,572 frames (28%) need fixed cells.
+  `nonogram.py` finds these frames, adds fixed cells, and removes fixed cells that turn out to be unnecessary.
+- `tools/test_nonogram.py` compares the SAT encoding of `nonogram.py` with exhaustive search on small grids (all 65,536 4×4 grids by default).
+
+### Measured build: Apple M1 (128×96, all 6,572 frames)
+
+We ran the full build once on an Apple M1 (4 performance + 4 efficiency cores, 16 GB of memory), with the project on an
+exFAT external SSD and `shrink_c.py --watch 300` running in a second terminal. The build was not timed directly. The numbers
+below are reconstructed from the creation and modification times of the files in `.lake/build/` and `.lake/badapple-stats/`.
+
+| What                                               | Measured                                                                                                                          |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Proving, time actually running                     | about 18 h 8 min                                                                                                                  |
+| Proving without the interruptions below (estimate) | about 17 h 20 min                                                                                                                 |
+| From the first `lake build` to `Build completed`   | 20 h 26 min                                                                                                                       |
+| Chunks proved at once                              | 4 (7 in the first 17 minutes, before the first interruption)                                                                      |
+| Time per chunk (25 frames)                         | median 15.1 min, mean 15.8 min, longest 39 min (`P068`); 69.2 h added up over all chunks                                          |
+| Proving time per frame                             | mean 34.6 s, median 33 s; 90% of frames under 53 s, longest 161 s                                                                 |
+| `.olean` files in total                            | **161.0 GB**: 160.8 GB from the 263 Proofs chunks (0.61 GB per chunk on average, 1.5 GB at most) and 0.13 GB from everything else |
+| `.c` files in total                                | 48 MB (`shrink_c.py` emptied every Proofs `.c`)                                                                                   |
+
+A chunk's proving time grows with the size of its `.olean`, which in turn grows with the LRAT certificates of its frames.
+
+The 20 h 26 min include two interruptions:
+
+- 17 minutes in, the build stopped while 7 chunks were in progress. `lake build` was started again 6 minutes later and proved
+  those chunks again from the start.
+- The three largest chunks (`P065`–`P067`, 1.3–1.4 GB of `.olean` each) were proved at the same time and stopped after about
+  35 minutes, while the other chunks kept going. The cause was not recorded. That `lake build` ended about 4 hours later without them.
+  About 2 hours after that, running `lake build` again proved just these three chunks in 34 minutes.
+
+Per-frame proving times come from the times at which the per-frame records in `.lake/badapple-stats/` were written:
+inside a chunk, frames are proved one after another.
+
+---
+
+## 8. Resolution estimates
+
+**We chose 128×96.** Above 96×72 the silhouettes gain little detail, while proving time and disk space keep growing quickly.
+By the estimates below, 160×120 would also fit on a 1 TB drive.
+
+How the numbers were obtained:
+
+- **Per frame (measured on a 2-core Linux machine):** the same 5 scenes of the original (at 6, 54.5, 63, 114 and 166.5 s:
+  a simple silhouette, wings, a tree, three figures, chains). For 96×72 only two of them (6 s and 63 s) were measured.
+  Four of these scenes are among the slowest 10% of frames, so these figures describe heavy frames, not a typical one.
+- **Build output per frame:** the `.olean` and `.c` files of two scenes, a light one (6 s) and a heavy one (63 s).
+  `bv_decide` stores the LRAT certificate from the SAT solver as a string in an axiom, so the files grow with the certificate:
+  the heavy scene needs 1.46 million LRAT steps (after trimming) at 128×96 and 3.12 million at 160×120.
+- **Full video, 128×96:** measured in the full build on an Apple M1 (16 GB of memory).
+- **Full video, other resolutions:** the measured 128×96 figures, scaled by how much faster or slower, and how much
+  smaller or larger, the sample scenes are at that resolution than at 128×96. This assumes the sample scenes are equally
+  unrepresentative at every resolution, so treat these rows as rough (±30% or more), especially 96×72 with only two scenes.
+
+### Per frame (sample scenes, 2-core Linux)
+
+| Resolution        | Proof time (average, range) | Peak memory | Build output (.olean + .c), light – heavy scene |
+| ----------------- | --------------------------- | ----------- | ----------------------------------------------- |
+| 64×48             | 14.9 s (6.8–18.4 s)         | 1.9 GB      | 14–30 MB                                        |
+| 96×72             | 18–43 s (2 scenes)          | 2.2 GB      | 30–100 MB                                       |
+| **128×96 (used)** | 92.6 s (42–117 s)           | 3.1 GB      | 53–144 MB                                       |
+| 160×120           | 156.8 s (61–255 s)          | 4.8 GB      | 80–309 MB                                       |
+
+### Full video (6,572 frames, Apple M1)
+
+| Resolution        | Proving, all chunks added up | Proving, 4 chunks at once                                     | Disk with `shrink_c.py` (.olean only) | Disk without it |
+| ----------------- | ---------------------------- | ------------------------------------------------------------- | ------------------------------------- | --------------- |
+| 64×48             | about 11 h                   | about 3 h                                                     | about 40 GB                           | about 60 GB     |
+| 96×72             | about 23 h                   | about 6 h                                                     | about 90 GB                           | about 150 GB    |
+| **128×96 (used)** | **69 h (measured)**          | **17 h 20 min (measured)**                                    | **161 GB (measured)**                 | about 260 GB    |
+| 160×120           | about 117 h                  | about 29 h; on 16 GB of memory only 3 fit at once, about 39 h | about 270 GB                          | about 445 GB    |
+
+- "4 chunks at once" matches the M1's 4 performance cores. Each chunk needs the peak memory of one frame
+  (3.1 GB at 128×96, 4.8 GB at 160×120), so check that the number of chunks times that fits in your memory.
+- On the 2-core Linux machine the same frames took about 1.4× as long as on the M1.
+- The "without it" column keeps the `.c`-to-`.olean` ratio measured on the sample scenes, because the measured build emptied its `.c` files.
+
+Other space to plan for: the Lean toolchain (a few GB), temporary SAT files during the build (a few GB with several chunks at once),
+and the 4K screen recording (5–20 GB for about 33 minutes, depending on the bitrate).
+Importing all proof modules in the editor does not need memory proportional to their size: Lean maps `.olean` files into memory
+and only reads the parts it uses.
+
+---
+
+## 9. Troubleshooting
+
+| Symptom                                                              | What to check                                                                                                                            |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `lake build` cannot download Lean                                    | Check that `release.lean-lang.org` and GitHub are reachable. A corporate network may need proxy settings.                                |
+| A process gets killed during the build                               | Out of memory. Lower `LEAN_NUM_THREADS` and close other programs.                                                                        |
+| The disk fills up during the build                                   | Run `python3 tools/shrink_c.py` (or keep `--watch 300` running), and check the estimates in section 8. Do not delete `.c` files.         |
+| Opening `Video.lean` takes very long                                 | If `lake build` has not finished, the editor builds the Proofs modules itself. Close the editor and finish `lake build` first.           |
+| `play: the written clues differ from the puzzle proved in uniq_NNNN` | The clues in `Video.lean` were edited by hand. Regenerate with `gen_lean.py`, or rebuild the Proofs with the edited clues.               |
+| No board in the infoview                                             | Check that the cursor is on a `play` line or one of its clue lines, and that the file has finished processing.                           |
+| The infoview is one frame ahead                                      | With the cursor after the word `play`, the goal after the tactic is shown. The player extension and `Ctrl+Alt+]` place it before `play`. |
+| No numbers at the end of the FitsFrom lines                          | Check that `badapple-stats.json` exists and that `Nonogram.lean` is open on screen.                                                      |
+| The editor is slow                                                   | Bracket pair colorization can struggle with the many very long lines. Try `"editor.bracketPairColorization.enabled": false`.             |
+| Shortcuts do nothing                                                 | Search "Bad Apple" in the Command Palette (`Ctrl+Shift+P`) and run the command from there.                                               |
+
+---
+
+## Credits
+
+This project is a derivative work based on the **Touhou Project** (東方 Project).
+
+- **Original song:** _Bad Apple!!_ from _Touhou Gensokyo ~ Lotus Land Story_ (東方幻想郷), composed by **ZUN** (**Team Shanghai Alice / 上海アリス幻樂団**).
+- **Arrangement:** _Bad Apple!! feat. nomico_ by **Alstroemeria Records** (arranged by Masayoshi Minoshima, vocals by nomico).
+- **Shadow-art PV:** Storyboard by **Μμ**, animation by **あにら (Anira)** — [official upload on the Masayoshi Minoshima / ALSTROEMERIA RECORDS YouTube channel](https://www.youtube.com/watch?v=i41KoE0iMYU) (posted with permission) / [original Niconico Douga upload (`sm8628149`)](https://www.nicovideo.jp/watch/sm8628149).

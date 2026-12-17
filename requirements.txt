@@ -1,0 +1,5 @@
+# Python packages for the scripts in tools/:  pip install -r requirements.txt
+# extract_frames.py also needs ffmpeg (a separate program, not a pip package) on PATH.
+
+python-sat>=1.8.dev16   # nonogram.py, test_nonogram.py, gen_lean.py (givens test)
+numpy>=1.24             # extract_frames.py

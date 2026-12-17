@@ -1,0 +1,205 @@
+{
+  "name": "badapple-player",
+  "displayName": "Bad Apple Player for Lean",
+  "description": "Plays a Lean 4 file like a video by stepping the cursor through its play lines at a fixed interval, and shows per-frame numbers as hints at the end of the FitsFrom lines of the spec file.",
+  "version": "0.2.2",
+  "publisher": "lean-badapple",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "npx --yes @vscode/vsce package --allow-missing-repository"
+  },
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "badApplePlayer.layout",
+        "title": "Arrange screen (Video top left, spec bottom left, infoview right)",
+        "category": "Bad Apple"
+      },
+      {
+        "command": "badApplePlayer.play",
+        "title": "Play from start / stop",
+        "category": "Bad Apple"
+      },
+      {
+        "command": "badApplePlayer.playFromCursor",
+        "title": "Play from cursor",
+        "category": "Bad Apple"
+      },
+      {
+        "command": "badApplePlayer.stop",
+        "title": "Stop",
+        "category": "Bad Apple"
+      },
+      {
+        "command": "badApplePlayer.next",
+        "title": "Next frame",
+        "category": "Bad Apple"
+      },
+      {
+        "command": "badApplePlayer.prev",
+        "title": "Previous frame",
+        "category": "Bad Apple"
+      },
+      {
+        "command": "badApplePlayer.showFfmpeg",
+        "title": "Copy ffmpeg command for the recording",
+        "category": "Bad Apple"
+      },
+      {
+        "command": "badApplePlayer.clearHints",
+        "title": "Clear FitsFrom number hints",
+        "category": "Bad Apple"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "badApplePlayer.play",
+        "key": "ctrl+alt+b",
+        "mac": "cmd+alt+b",
+        "when": "editorTextFocus && editorLangId == lean4"
+      },
+      {
+        "command": "badApplePlayer.next",
+        "key": "ctrl+alt+]",
+        "mac": "cmd+alt+]",
+        "when": "editorTextFocus && editorLangId == lean4"
+      },
+      {
+        "command": "badApplePlayer.prev",
+        "key": "ctrl+alt+[",
+        "mac": "cmd+alt+[",
+        "when": "editorTextFocus && editorLangId == lean4"
+      },
+      {
+        "command": "badApplePlayer.stop",
+        "key": "escape",
+        "when": "badApplePlayer.playing"
+      }
+    ],
+    "configuration": {
+      "title": "Bad Apple Player",
+      "properties": {
+        "badApplePlayer.intervalMs": {
+          "type": "number",
+          "default": 300,
+          "minimum": 30,
+          "markdownDescription": "Time spent on each frame (one `play` line) during playback, in milliseconds. Increase it if the infoview cannot keep up. Speed the recording up with ffmpeg afterwards."
+        },
+        "badApplePlayer.fps": {
+          "type": "number",
+          "default": 15,
+          "minimum": 1,
+          "markdownDescription": "Frames per second of the final video. When playback ends, the extension shows an ffmpeg command that speeds the recording up by `intervalMs × fps / 1000`."
+        },
+        "badApplePlayer.leadInMs": {
+          "type": "number",
+          "default": 3000,
+          "minimum": 0,
+          "markdownDescription": "Time spent on the first screen (the theorem line) in milliseconds. Start recording during this time and cut it off later."
+        },
+        "badApplePlayer.endHoldFrames": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "markdownDescription": "How long to stay on the final `play` line (No goals), in frames of the final video."
+        },
+        "badApplePlayer.axiomsHoldFrames": {
+          "type": "number",
+          "default": 25,
+          "minimum": 0,
+          "markdownDescription": "How long to stay on the `#print axioms` line, in frames of the final video. 0 skips it."
+        },
+        "badApplePlayer.scroll": {
+          "type": "string",
+          "enum": [
+            "top",
+            "center",
+            "follow"
+          ],
+          "default": "top",
+          "markdownDescription": "`top`: put the current `play` line at the top (with `scrollContext` lines above it, 0 by default) so that as much of its clues as possible is visible. `center`: keep it centered. `follow`: scroll only when it leaves the screen."
+        },
+        "badApplePlayer.showStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show the progress (`12/75`) in the status bar."
+        },
+        "badApplePlayer.openInfoview": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Open the Lean infoview when playback starts (`lean4.displayGoal`)."
+        },
+        "badApplePlayer.scrollContext": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "markdownDescription": "Number of lines to keep above the current `play` line when `scroll` is `top`. The default 0 puts the `play` line on the first visible line, so that the previous frame's wrapped clue lines never push the current clues off screen."
+        },
+        "badApplePlayer.statsFile": {
+          "type": "string",
+          "default": "badapple-stats.json",
+          "markdownDescription": "Per-frame numbers file (relative to the workspace folder). Create it with `python3 tools/collect_stats.py`."
+        },
+        "badApplePlayer.specFile": {
+          "type": "string",
+          "default": "BadApple/Nonogram.lean",
+          "markdownDescription": "Spec file that gets the number hints (relative to the workspace folder). It must be open on screen for the hints to show."
+        },
+        "badApplePlayer.hints": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "During playback, show the current frame's numbers as hints at the end of the `FitsFrom` lines of the spec file (`specFile`). The numbers are read from `statsFile`."
+        },
+        "badApplePlayer.hintStyle": {
+          "type": "string",
+          "enum": [
+            "inlay",
+            "comment"
+          ],
+          "default": "inlay",
+          "enumDescriptions": [
+            "Use the theme's inlay hint colors (gray background).",
+            "Show it like a code comment, e.g. `-- 312 blocks`."
+          ],
+          "markdownDescription": "Look of the number hints"
+        },
+        "badApplePlayer.hintAlign": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Start all five hints at the same column. When off, each hint follows its line directly."
+        },
+        "badApplePlayer.hintFormat": {
+          "type": "object",
+          "default": {},
+          "properties": {
+            "header": {
+              "type": "string"
+            },
+            "nil": {
+              "type": "string"
+            },
+            "exists": {
+              "type": "string"
+            },
+            "white": {
+              "type": "string"
+            },
+            "rec": {
+              "type": "string"
+            }
+          },
+          "markdownDescription": "Hint text per line. Available values: `{blocks}` `{white}` `{empty}` `{longest}` `{lrat}` `{ms}` `{givens}`. An empty string hides that line's hint. Defaults: `header` = `LRAT {lrat} steps · {ms} s`, `nil` = `{empty} empty lines`, `exists` = `{blocks} blocks`, `white` = `{white} white cells`, `rec` = `longest clue: {longest} blocks`"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+# Lake build output and per-frame proof records
+.lake/
+
+# Source video
+badapple.mp4
+
+# OS and Python clutter
+.DS_Store
+__pycache__/

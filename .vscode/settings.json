@@ -1,0 +1,32 @@
+{
+  // ── Lean infoview ──
+  // How long the infoview waits after the cursor stops (default 50 ms). 0 is best for playback.
+  "lean4.infoview.debounceTime": 0,
+  // Do not show `case …` names above goals.
+  "lean4.infoview.showGoalNames": false,
+  // Line spacing; only needed for the character picture (set_option badApple.screen "text").
+  "lean4.infoview.style": ".font-code { line-height: 1.15 !important; }",
+
+  // ── Editor settings for recording ──
+  "editor.cursorBlinking": "solid",
+  "editor.minimap.enabled": false,
+  "editor.stickyScroll.enabled": false,
+  "editor.occurrencesHighlight": "off",
+  "breadcrumbs.enabled": false,
+  "[lean4]": {
+    // "off": clue lines are not wrapped but cut off at the right edge; each frame takes 3 lines (4 with fixed cells).
+    // "on": wrap so that all clues are visible. At 160×120 one frame then takes 20–40 lines, so also set
+    //       badApplePlayer.scrollContext below to 0 and make the top pane taller.
+    "editor.wordWrap": "off",
+    "editor.wrappingIndent": "indent"
+  },
+
+  // ── Bad Apple Player ──
+  // Time spent on each frame (ms). Speed the recording up by intervalMs × fps / 1000 afterwards.
+  "badApplePlayer.intervalMs": 300,
+  // fps of the final video: 30, the frame rate of the bundled clip.
+  "badApplePlayer.fps": 30,
+  // Keep the current play line near the top, with scrollContext lines above it.
+  "badApplePlayer.scroll": "top",
+  "badApplePlayer.scrollContext": 0
+}
